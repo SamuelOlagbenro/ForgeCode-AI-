@@ -1,0 +1,76 @@
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+Environment = Literal[
+    "development",
+    "testing",
+    "staging",
+    "production",
+]
+
+LogLevel = Literal[
+    "DEBUG",
+    "INFO",
+    "WARNING",
+    "ERROR",
+    "CRITICAL",
+]
+
+
+class Settings(BaseSettings):
+    """Centralised, validated application configuration."""
+
+    model_config = SettingsConfigDict(
+        env_prefix="FORGECODE_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+        validate_default=True,
+    )
+
+    app_name: str = "ForgeCode AI"
+    environment: Environment = "development"
+    log_level: LogLevel = "INFO"
+
+    api_prefix: str = "/api/v1"
+    request_id_header: str = "X-Request-ID"
+
+    workspace_root: Path = Path("workspace")
+
+    model_name: str = "Qwen/Qwen2.5-Coder-3B-Instruct"
+
+    model_base_url: str = "http://127.0.0.1:8001/v1"
+
+    model_api_key: SecretStr = SecretStr("local-development-key")
+
+    model_timeout_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        le=600,
+    )
+
+    max_output_tokens: int = Field(
+        default=2048,
+        ge=1,
+        le=32768,
+    )
+
+    @property
+    def resolved_workspace_root(self) -> Path:
+        """Return an absolute workspace path."""
+        return self.workspace_root.expanduser().resolve()
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+
+        if (
+            self.environment == "production"
+            and self.model_api_key.get_secret_value() == "local-development-key"
+        ):
+            raise ValueError("Production requires a configured model API key.")
+
+        return self
