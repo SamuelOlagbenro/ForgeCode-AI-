@@ -400,9 +400,9 @@ ForgeCode AI is an experimental project and is not currently intended for unrest
 | Phase | Objective                       | Status      |
 | ----- | ------------------------------- | ----------- |
 | 1     | Project foundation              | Completed   |
-| 2     | Core application infrastructure | Implemented |
-| 3     | Model Gateway                   | Planned     |
-| 4     | QLoRA fine-tuning               | Planned     |
+| 2     | Core application infrastructure | Completed   |
+| 3     | Model Gateway                   | Implemented |
+| 4     | QLoRA fine-tuning               | In Progress |
 | 5     | LangGraph agent                 | Planned     |
 | 6     | Repository intelligence         | Planned     |
 | 7     | Secure execution runtime        | Planned     |
