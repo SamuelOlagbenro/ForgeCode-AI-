@@ -59,6 +59,24 @@ class Settings(BaseSettings):
         le=32768,
     )
 
+    model_max_retries: int = Field(
+        default=2,
+        ge=0,
+        le=5,
+    )
+
+    model_retry_base_delay_seconds: float = Field(
+        default=0.5,
+        gt=0,
+        le=10,
+    )
+
+    model_retry_max_delay_seconds: float = Field(
+        default=4.0,
+        gt=0,
+        le=30,
+    )
+
     @property
     def resolved_workspace_root(self) -> Path:
         """Return an absolute workspace path."""
