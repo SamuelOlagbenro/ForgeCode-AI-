@@ -1,15 +1,14 @@
 from fastapi.testclient import TestClient
 
 from forgecode.api.main import create_app
-from forgecode.core.config import Settings
+from forgecode.core.config import ModelVariant, Settings
 from forgecode.model_gateway.schemas import ModelRequest, ModelResponse
 
 
 def verify_model_selection(
     tmp_path,
     monkeypatch,
-    *,
-    variant: str,
+    variant: ModelVariant,
     expected_model: str,
 ) -> None:
     """Verify that application startup selects the requested model."""
