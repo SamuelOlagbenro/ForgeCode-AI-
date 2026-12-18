@@ -4,7 +4,9 @@ from pydantic import ValidationError
 from forgecode.core.config import Settings
 
 
-def test_settings_load_default_values(tmp_path):
+def test_settings_load_default_values(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+
     settings = Settings(workspace_root=tmp_path)
 
     assert settings.app_name == "ForgeCode AI"
@@ -44,7 +46,9 @@ def test_settings_rejects_duplicate_model_ids(tmp_path):
         )
 
 
-def test_settings_reject_placeholder_secret_in_production(tmp_path):
+def test_settings_reject_placeholder_secret_in_production(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+
     with pytest.raises(ValidationError):
         Settings(
             environment="production",
