@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         gateway = ModelGateway(
             provider=provider,
-            model_name=app_settings.model_name,
+            model_name=app_settings.active_model_name,
             max_output_tokens=app_settings.max_output_tokens,
             max_retries=app_settings.model_max_retries,
             retry_base_delay_seconds=(app_settings.model_retry_base_delay_seconds),
@@ -59,6 +59,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             extra={
                 "event": "application_started",
                 "workspace": str(workspace),
+                "model_variant": app_settings.model_variant,
+                "model_name": app_settings.active_model_name,
             },
         )
 
