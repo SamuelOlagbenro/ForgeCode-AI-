@@ -14,6 +14,7 @@ from forgecode.api.exception_handlers import (
 )
 from forgecode.api.health import router as health_router
 from forgecode.api.model import router as model_router
+from forgecode.api.workspace import router as workspace_router
 from forgecode.core.config import Settings
 from forgecode.core.exceptions import ForgeCodeError
 from forgecode.core.logging import configure_logging
@@ -120,6 +121,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(
         agent_router,
+        prefix=api_prefix,
+   )
+
+    app.include_router(
+        workspace_router,
         prefix=api_prefix,
    )
 
