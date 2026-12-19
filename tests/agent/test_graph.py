@@ -57,7 +57,11 @@ def initial_state() -> AgentState:
 
     return {
         "task": "Build a user authentication API using FastAPI.",
+        "target_path": None,
         "plan": None,
+        "proposal": None,
+        "edit_preview": None,
+        "edit_result": None,
         "status": "pending",
         "feedback": "",
         "validation_errors": [],

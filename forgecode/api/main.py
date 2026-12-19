@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager
+﻿from contextlib import asynccontextmanager
 from logging import getLogger
 from uuid import uuid4
 
@@ -51,12 +51,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             model_name=app_settings.active_model_name,
             max_output_tokens=app_settings.max_output_tokens,
             max_retries=app_settings.model_max_retries,
-            retry_base_delay_seconds=(app_settings.model_retry_base_delay_seconds),
-            retry_max_delay_seconds=(app_settings.model_retry_max_delay_seconds),
+            retry_base_delay_seconds=(
+                app_settings.model_retry_base_delay_seconds
+            ),
+            retry_max_delay_seconds=(
+                app_settings.model_retry_max_delay_seconds
+            ),
         )
 
+        # Initialize the model gateway for the chat API.
         application.state.model_gateway = gateway
-        application.state.agent_graph = create_agent_graph(gateway)
+
+        # Initialize ForgeAgent with the configured workspace.
+        application.state.agent_graph = create_agent_graph(
+            gateway,
+            workspace_root=workspace,
+        )
 
         logger.info(
             "Application startup completed.",
@@ -82,8 +92,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title=app_settings.app_name,
         version=__version__,
         description="Autonomous AI software engineering agent.",
-        docs_url=(None if app_settings.environment == "production" else "/docs"),
-        redoc_url=(None if app_settings.environment == "production" else "/redoc"),
+        docs_url=(
+            None
+            if app_settings.environment == "production"
+            else "/docs"
+        ),
+        redoc_url=(
+            None
+            if app_settings.environment == "production"
+            else "/redoc"
+        ),
         lifespan=lifespan,
     )
 
@@ -108,10 +126,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return response
 
-    # Health routes remain at /health/live and /health/ready.
     app.include_router(health_router)
 
-    # Register the model router exactly once.
     api_prefix = app_settings.api_prefix.rstrip("/")
 
     app.include_router(
@@ -122,12 +138,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(
         agent_router,
         prefix=api_prefix,
-   )
+    )
 
     app.include_router(
         workspace_router,
         prefix=api_prefix,
-   )
+    )
 
     return app
 
