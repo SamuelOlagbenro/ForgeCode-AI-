@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-settings>=2.4,<3.0",
     "python-dotenv>=1.0,<2.0",
     "openai>=1.50,<3.0",
+    "langchain-core>=1.0,<2.0",
     "langgraph>=1.0,<2.0",
 ]
 

@@ -7,6 +7,8 @@ from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
 from forgecode import __version__
+from forgecode.agent.graph import create_agent_graph
+from forgecode.api.agent import router as agent_router
 from forgecode.api.exception_handlers import (
     forgecode_exception_handler,
 )
@@ -53,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
         application.state.model_gateway = gateway
+        application.state.agent_graph = create_agent_graph(gateway)
 
         logger.info(
             "Application startup completed.",
@@ -114,6 +117,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         model_router,
         prefix=api_prefix,
     )
+
+    app.include_router(
+        agent_router,
+        prefix=api_prefix,
+   )
 
     return app
 
