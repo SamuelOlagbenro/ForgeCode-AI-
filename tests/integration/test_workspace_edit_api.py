@@ -1,9 +1,15 @@
 import hashlib
+from typing import NotRequired, TypedDict
 
 from fastapi.testclient import TestClient
 
 from forgecode.api.main import create_app
 from forgecode.core.config import Settings
+
+
+class WorkspaceEditPayload(TypedDict):
+    proposal: dict[str, str]
+    confirmation: NotRequired[str]
 
 
 def create_workspace_client(tmp_path):
@@ -22,7 +28,7 @@ def create_workspace_client(tmp_path):
     return TestClient(app), workspace
 
 
-def create_proposal_payload(source, new_content):
+def create_proposal_payload(source, new_content) -> WorkspaceEditPayload:
     """Build a file-edit proposal using the current file hash."""
 
     return {
