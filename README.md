@@ -403,8 +403,8 @@ ForgeCode AI is an experimental project and is not currently intended for unrest
 | 2     | Core application infrastructure | Completed   |
 | 3     | Model Gateway                   | completed   |
 | 4     | QLoRA fine-tuning               | completed   |
-| 5     | LangGraph agent                 | In-progress |
-| 6     | Repository intelligence         | Planned     |
+| 5     | LangGraph agent                 | completed   |
+| 6     | Repository intelligence         | In-progress |
 | 7     | Secure execution runtime        | Planned     |
 | 8     | Developer interface             | Planned     |
 | 9     | AWS deployment                  | Planned     |
