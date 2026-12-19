@@ -29,6 +29,7 @@ class AgentGraph(Protocol):
     def get_state(self, config: RunnableConfig) -> Any:
         ...
 
+
 router = APIRouter(prefix="/agent", tags=["Agent"])
 
 
@@ -42,7 +43,7 @@ def get_thread_config(thread_id: UUID) -> RunnableConfig:
     }
 
 
-def parse_plan(state: dict) -> TaskPlan | None:
+def parse_plan(state: dict[str, Any]) -> TaskPlan | None:
     """Convert stored plan data into a validated schema."""
 
     plan = state.get("plan")
@@ -51,6 +52,23 @@ def parse_plan(state: dict) -> TaskPlan | None:
         return None
 
     return TaskPlan.model_validate(plan)
+
+
+def build_approval_response(
+    thread_id: UUID,
+    state: dict[str, Any],
+) -> AgentApprovalResponse:
+    """Build a consistent response for either approval stage."""
+
+    return AgentApprovalResponse(
+        thread_id=thread_id,
+        status=state["status"],
+        plan=parse_plan(state),
+        feedback=state.get("feedback", ""),
+        edit_preview=state.get("edit_preview"),
+        edit_result=state.get("edit_result"),
+        error=state.get("error"),
+    )
 
 
 @router.post(
@@ -62,14 +80,18 @@ async def create_agent_task(
     request: AgentTaskRequest,
     graph: Annotated[AgentGraph, Depends(get_agent_graph)],
 ) -> AgentTaskResponse:
-    """Generate a plan and pause for human approval."""
+    """Generate an implementation plan and pause for approval."""
 
     thread_id = uuid4()
     config = get_thread_config(thread_id)
 
     initial_state: AgentState = {
         "task": request.task,
+        "target_path": request.target_path,
         "plan": None,
+        "proposal": None,
+        "edit_preview": None,
+        "edit_result": None,
         "status": "pending",
         "feedback": "",
         "validation_errors": [],
@@ -93,6 +115,7 @@ async def create_agent_task(
         status=state["status"],
         plan=parse_plan(state),
         validation_errors=state.get("validation_errors", []),
+        edit_preview=state.get("edit_preview"),
         error=state.get("error"),
     )
 
@@ -106,7 +129,7 @@ async def approve_agent_plan(
     request: AgentApprovalRequest,
     graph: Annotated[AgentGraph, Depends(get_agent_graph)],
 ) -> AgentApprovalResponse:
-    """Resume the workflow with a human approval decision."""
+    """Resume the workflow after human plan approval."""
 
     config = get_thread_config(thread_id)
 
@@ -124,7 +147,7 @@ async def approve_agent_plan(
     ):
         raise HTTPException(
             status_code=409,
-            detail="This session is not waiting for approval.",
+            detail="This session is not waiting for plan approval.",
         )
 
     try:
@@ -136,13 +159,52 @@ async def approve_agent_plan(
     except Exception as exc:
         raise HTTPException(
             status_code=500,
-            detail="Could not resume the ForgeAgent workflow.",
+            detail="Could not resume the ForgeAgent planning workflow.",
         ) from exc
 
-    return AgentApprovalResponse(
-        thread_id=thread_id,
-        status=state["status"],
-        plan=parse_plan(state),
-        feedback=state.get("feedback", ""),
-        error=state.get("error"),
-    )
+    return build_approval_response(thread_id, state)
+
+
+@router.post(
+    "/tasks/{thread_id}/edit-approval",
+    response_model=AgentApprovalResponse,
+)
+async def approve_agent_edit(
+    thread_id: UUID,
+    request: AgentApprovalRequest,
+    graph: Annotated[AgentGraph, Depends(get_agent_graph)],
+) -> AgentApprovalResponse:
+    """Resume the workflow after human review of generated code."""
+
+    config = get_thread_config(thread_id)
+
+    snapshot = graph.get_state(config)
+
+    if not snapshot.values:
+        raise HTTPException(
+            status_code=404,
+            detail="ForgeAgent session was not found.",
+        )
+
+    if (
+        snapshot.values.get("status") != "awaiting_edit_approval"
+        or "edit_approval" not in snapshot.next
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This session is not waiting for code-edit approval.",
+        )
+
+    try:
+        state = await graph.ainvoke(
+            Command(resume=request.model_dump()),
+            config=config,
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not resume the ForgeRuntime editing workflow.",
+        ) from exc
+
+    return build_approval_response(thread_id, state)
