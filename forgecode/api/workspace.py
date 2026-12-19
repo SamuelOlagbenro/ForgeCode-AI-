@@ -4,11 +4,16 @@ from fastapi import APIRouter, Depends, Query
 
 from forgecode.api.dependencies import get_settings
 from forgecode.api.workspace_schemas import (
+    WorkspaceEditApplyRequest,
+    WorkspaceEditApplyResponse,
+    WorkspaceEditPreviewRequest,
+    WorkspaceEditPreviewResponse,
     WorkspaceEntry,
     WorkspaceFileResponse,
     WorkspaceTreeResponse,
 )
 from forgecode.core.config import Settings
+from forgecode.tools.file_editor import FileEditor
 from forgecode.tools.filesystem import FileSystemTools
 
 router = APIRouter(prefix="/workspace", tags=["Workspace"])
@@ -67,4 +72,49 @@ def read_workspace_file(
     return WorkspaceFileResponse(
         path=path,
         content=content,
+    )
+
+
+@router.post(
+    "/edit/preview",
+    response_model=WorkspaceEditPreviewResponse,
+)
+def preview_workspace_edit(
+    request: WorkspaceEditPreviewRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> WorkspaceEditPreviewResponse:
+    """Preview a proposed file edit without changing the workspace."""
+
+    editor = FileEditor(settings.resolved_workspace_root)
+
+    preview = editor.preview(request.proposal)
+
+    return WorkspaceEditPreviewResponse(
+        path=preview["path"],
+        current_sha256=preview["current_sha256"],
+        diff=preview["diff"],
+        has_changes=preview["has_changes"],
+    )
+
+
+@router.post(
+    "/edit/apply",
+    response_model=WorkspaceEditApplyResponse,
+)
+def apply_workspace_edit(
+    request: WorkspaceEditApplyRequest,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> WorkspaceEditApplyResponse:
+    """Apply a file edit only after explicit user confirmation."""
+
+    editor = FileEditor(settings.resolved_workspace_root)
+
+    result = editor.apply(
+        request.proposal,
+        approved=request.confirmation == "APPLY",
+    )
+
+    return WorkspaceEditApplyResponse(
+        path=result["path"],
+        sha256=result["sha256"],
     )
