@@ -2,6 +2,8 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from forgecode.runtime.docker_executor import DockerExecutor
 from forgecode.runtime.execution_schemas import ExecutionRequest
 
@@ -227,9 +229,11 @@ class HangingProcess(FakeProcess):
     def __init__(self) -> None:
         super().__init__()
         self.returncode = None
+        self.wait_started = asyncio.Event()
         self.finished = asyncio.Event()
 
     async def wait(self) -> int:
+        self.wait_started.set()
         await self.finished.wait()
         assert self.returncode is not None
         return self.returncode
@@ -391,5 +395,51 @@ def test_execute_uses_sanitized_snapshot(tmp_path, monkeypatch):
         # The original project remains unchanged.
         assert (tmp_path / ".env").exists()
         assert (tmp_path / "main.py").exists()
+
+    asyncio.run(run_test())
+
+
+def test_execute_cancellation_cleans_up_container(tmp_path, monkeypatch):
+    async def run_test():
+        calls: list[tuple[Any, ...]] = []
+        hanging_process = HangingProcess()
+
+        async def fake_create_subprocess_exec(
+            *args: Any,
+            **kwargs: Any,
+        ) -> FakeProcess:
+            calls.append(args)
+
+            if len(args) > 1 and args[1] == "run":
+                return hanging_process
+
+            return FakeProcess()
+
+        monkeypatch.setattr(
+            "forgecode.runtime.docker_executor.asyncio.create_subprocess_exec",
+            fake_create_subprocess_exec,
+        )
+
+        executor = DockerExecutor(tmp_path)
+
+        task = asyncio.create_task(
+            executor.execute(
+                ExecutionRequest(command=["pytest", "-q"])
+            )
+        )
+
+        await hanging_process.wait_started.wait()
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        docker_commands = [
+            call[1] for call in calls if len(call) > 1
+        ]
+
+        assert "kill" in docker_commands
+        assert "rm" in docker_commands
+        assert hanging_process.returncode == -15
 
     asyncio.run(run_test())
