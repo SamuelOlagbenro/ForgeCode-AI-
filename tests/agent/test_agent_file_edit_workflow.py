@@ -18,8 +18,7 @@ VALID_PLAN = {
         {
             "title": "Update greeting function",
             "description": (
-                "Modify the greeting function to return "
-                "the requested text."
+                "Modify the greeting function to return the requested text."
             ),
         }
     ],
@@ -78,6 +77,7 @@ def create_gateway() -> SequencedFakeModelGateway:
 
     return SequencedFakeModelGateway(
         responses=[
+            json.dumps({"paths": ["main.py"]}),
             json.dumps(VALID_PLAN),
             json.dumps(GENERATED_CODE),
         ]
@@ -97,9 +97,7 @@ def test_file_edit_requires_second_approval(tmp_path):
         )
 
         config: RunnableConfig = {
-            "configurable": {
-                "thread_id": "file-edit-approval-001"
-            }
+            "configurable": {"thread_id": "file-edit-approval-001"}
         }
 
         # Stage 1: Generate and review the implementation plan.
@@ -141,9 +139,7 @@ def test_approved_code_edit_modifies_file(tmp_path):
     async def run_test():
         source = tmp_path / "main.py"
 
-        source.write_bytes(
-            b"def greet():\n    return 'Hello'\n"
-        )
+        source.write_bytes(b"def greet():\n    return 'Hello'\n")
 
         graph = create_agent_graph(
             create_gateway(),
@@ -151,9 +147,7 @@ def test_approved_code_edit_modifies_file(tmp_path):
         )
 
         config: RunnableConfig = {
-            "configurable": {
-                "thread_id": "file-edit-approved-001"
-            }
+            "configurable": {"thread_id": "file-edit-approved-001"}
         }
 
         await graph.ainvoke(
@@ -184,10 +178,7 @@ def test_approved_code_edit_modifies_file(tmp_path):
 
         assert final_state["status"] == "completed"
 
-        assert source.read_bytes() == (
-            b"def greet():\n"
-            b"    return 'Hello ForgeCode'\n"
-        )
+        assert source.read_bytes() == (b"def greet():\n    return 'Hello ForgeCode'\n")
 
         assert final_state["edit_result"]["path"] == "main.py"
 
@@ -207,9 +198,7 @@ def test_rejected_code_edit_does_not_modify_file(tmp_path):
         )
 
         config: RunnableConfig = {
-            "configurable": {
-                "thread_id": "file-edit-rejected-001"
-            }
+            "configurable": {"thread_id": "file-edit-rejected-001"}
         }
 
         await graph.ainvoke(
