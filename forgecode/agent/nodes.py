@@ -24,22 +24,27 @@ def create_agent_nodes(
 ) -> dict[str, Any]:
     """Create ForgeAgent workflow nodes."""
 
+    repository_context_builder = (
+        RepositoryContextBuilder(workspace_root) if workspace_root is not None else None
+    )
+
+    repository_source_reader = (
+        RepositorySourceReader(workspace_root) if workspace_root is not None else None
+    )
+
     planner = TaskPlanner(
         gateway,
-        repository_context_builder=(
-            RepositoryContextBuilder(workspace_root)
-            if workspace_root is not None
-            else None
-        ),
-        source_reader=(
-            RepositorySourceReader(workspace_root)
-            if workspace_root is not None
-            else None
-        ),
+        repository_context_builder=repository_context_builder,
+        source_reader=repository_source_reader,
     )
 
     code_generator = (
-        CodeEditGenerator(gateway, workspace_root)
+        CodeEditGenerator(
+            gateway,
+            workspace_root,
+            repository_context_builder=repository_context_builder,
+            source_reader=repository_source_reader,
+        )
         if workspace_root is not None
         else None
     )
