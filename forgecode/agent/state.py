@@ -1,4 +1,4 @@
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 
 class AgentState(TypedDict):
@@ -16,6 +16,12 @@ class AgentState(TypedDict):
 
     edit_result: dict[str, Any] | None
 
+    execution_command: NotRequired[list[str] | None]
+
+    execution_request: NotRequired[dict[str, Any] | None]
+
+    execution_result: NotRequired[dict[str, Any] | None]
+
     status: Literal[
         "pending",
         "planning",
@@ -25,6 +31,9 @@ class AgentState(TypedDict):
         "generating",
         "awaiting_edit_approval",
         "applying",
+        "preparing_execution",
+        "awaiting_execution_approval",
+        "executing",
         "completed",
         "rejected",
         "failed",

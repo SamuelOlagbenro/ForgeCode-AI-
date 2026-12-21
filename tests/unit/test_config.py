@@ -1,10 +1,21 @@
+import os
+
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from forgecode.core.config import Settings
 
 
+def clear_forgecode_environment(monkeypatch):
+    """Remove inherited ForgeCode environment overrides."""
+
+    for name in tuple(os.environ):
+        if name.startswith("FORGECODE_"):
+            monkeypatch.delenv(name, raising=False)
+
+
 def test_settings_load_default_values(monkeypatch, tmp_path):
+    clear_forgecode_environment(monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     settings = Settings(workspace_root=tmp_path)
@@ -46,12 +57,17 @@ def test_settings_rejects_duplicate_model_ids(tmp_path):
         )
 
 
-def test_settings_reject_placeholder_secret_in_production(monkeypatch, tmp_path):
+def test_settings_reject_placeholder_secret_in_production(
+    monkeypatch,
+    tmp_path,
+):
+    clear_forgecode_environment(monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     with pytest.raises(ValidationError):
         Settings(
             environment="production",
+            model_api_key=SecretStr("local-development-key"),
             workspace_root=tmp_path,
         )
 

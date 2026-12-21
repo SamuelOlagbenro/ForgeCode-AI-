@@ -23,11 +23,9 @@ class AgentGraph(Protocol):
         self,
         input: Any,
         config: RunnableConfig | None = None,
-    ) -> Any:
-        ...
+    ) -> Any: ...
 
-    def get_state(self, config: RunnableConfig) -> Any:
-        ...
+    def get_state(self, config: RunnableConfig) -> Any: ...
 
 
 router = APIRouter(prefix="/agent", tags=["Agent"])
@@ -67,6 +65,8 @@ def build_approval_response(
         feedback=state.get("feedback", ""),
         edit_preview=state.get("edit_preview"),
         edit_result=state.get("edit_result"),
+        execution_command=state.get("execution_command"),
+        execution_result=state.get("execution_result"),
         error=state.get("error"),
     )
 
@@ -92,6 +92,9 @@ async def create_agent_task(
         "proposal": None,
         "edit_preview": None,
         "edit_result": None,
+        "execution_command": request.execution_command,
+        "execution_request": None,
+        "execution_result": None,
         "status": "pending",
         "feedback": "",
         "validation_errors": [],
@@ -116,6 +119,8 @@ async def create_agent_task(
         plan=parse_plan(state),
         validation_errors=state.get("validation_errors", []),
         edit_preview=state.get("edit_preview"),
+        execution_command=state.get("execution_command"),
+        execution_result=state.get("execution_result"),
         error=state.get("error"),
     )
 
@@ -205,6 +210,51 @@ async def approve_agent_edit(
         raise HTTPException(
             status_code=500,
             detail="Could not resume the ForgeRuntime editing workflow.",
+        ) from exc
+
+    return build_approval_response(thread_id, state)
+
+
+@router.post(
+    "/tasks/{thread_id}/execution-approval",
+    response_model=AgentApprovalResponse,
+)
+async def approve_agent_execution(
+    thread_id: UUID,
+    request: AgentApprovalRequest,
+    graph: Annotated[AgentGraph, Depends(get_agent_graph)],
+) -> AgentApprovalResponse:
+    """Resume Docker execution only after explicit human approval."""
+
+    config = get_thread_config(thread_id)
+
+    snapshot = graph.get_state(config)
+
+    if not snapshot.values:
+        raise HTTPException(
+            status_code=404,
+            detail="ForgeAgent session was not found.",
+        )
+
+    if (
+        snapshot.values.get("status") != "awaiting_execution_approval"
+        or "execution_approval" not in snapshot.next
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This session is not waiting for execution approval.",
+        )
+
+    try:
+        state = await graph.ainvoke(
+            Command(resume=request.model_dump()),
+            config=config,
+        )
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not resume the ForgeAgent execution workflow.",
         ) from exc
 
     return build_approval_response(thread_id, state)

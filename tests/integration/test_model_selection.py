@@ -12,7 +12,6 @@ def verify_model_selection(
     expected_model: str,
 ) -> None:
     """Verify that application startup selects the requested model."""
-
     selected_models: list[str] = []
 
     class FakeProvider:

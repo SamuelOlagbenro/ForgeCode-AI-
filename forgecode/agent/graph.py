@@ -63,9 +63,7 @@ def create_edit_approval_node():
         decision = interrupt(
             {
                 "type": "code_edit_approval",
-                "message": (
-                    "Review the proposed file changes before applying them."
-                ),
+                "message": ("Review the proposed file changes before applying them."),
                 "path": preview["path"],
                 "diff": preview["diff"],
                 "has_changes": preview["has_changes"],
@@ -93,6 +91,60 @@ def create_edit_approval_node():
         }
 
     return edit_approval_node
+
+
+def create_execution_approval_node():
+    """Pause execution until a human approves the exact Docker command."""
+
+    async def execution_approval_node(
+        state: AgentState,
+    ) -> dict[str, Any]:
+        request = state.get("execution_request")
+
+        if not isinstance(request, dict):
+            return {
+                "status": "failed",
+                "error": "No execution request is available for approval.",
+            }
+
+        decision = interrupt(
+            {
+                "type": "execution_approval",
+                "message": (
+                    "Review and explicitly approve this command "
+                    "before Docker execution."
+                ),
+                "command": request.get("command"),
+                "working_directory": request.get(
+                    "working_directory",
+                    ".",
+                ),
+                "timeout_seconds": request.get("timeout_seconds", 60),
+                "memory_limit_mb": request.get("memory_limit_mb", 512),
+                "cpu_limit": request.get("cpu_limit", 1.0),
+            }
+        )
+
+        if not isinstance(decision, dict):
+            return {
+                "status": "rejected",
+                "feedback": "Invalid execution approval response.",
+            }
+
+        approved = decision.get("approved")
+
+        if not isinstance(approved, bool):
+            return {
+                "status": "rejected",
+                "feedback": "Execution approval must be a boolean value.",
+            }
+
+        return {
+            "status": "executing" if approved else "rejected",
+            "feedback": str(decision.get("feedback", "")),
+        }
+
+    return execution_approval_node
 
 
 def route_after_planning(state: AgentState) -> str:
@@ -143,6 +195,33 @@ def route_after_edit_approval(state: AgentState) -> str:
     return END
 
 
+def route_after_apply_edit(state: AgentState) -> str:
+    """Continue only when execution preparation was requested."""
+
+    if state["status"] == "preparing_execution":
+        return "execution_preparation"
+
+    return END
+
+
+def route_after_execution_preparation(state: AgentState) -> str:
+    """Require a separate human approval before Docker execution."""
+
+    if state["status"] == "awaiting_execution_approval":
+        return "execution_approval"
+
+    return END
+
+
+def route_after_execution_approval(state: AgentState) -> str:
+    """Execute only after an explicit positive approval."""
+
+    if state["status"] == "executing":
+        return "execution"
+
+    return END
+
+
 def create_agent_graph(
     gateway: ModelGateway,
     checkpointer: Any | None = None,
@@ -159,21 +238,40 @@ def create_agent_graph(
 
     builder.add_node("planning", nodes["planning"])
     builder.add_node("validation", nodes["validation"])
+
     builder.add_node(
         "approval",
         create_plan_approval_node(),
     )
+
     builder.add_node(
         "code_generation",
         nodes["code_generation"],
     )
+
     builder.add_node(
         "edit_approval",
         create_edit_approval_node(),
     )
+
     builder.add_node(
         "apply_edit",
         nodes["apply_edit"],
+    )
+
+    builder.add_node(
+        "execution_preparation",
+        nodes["execution_preparation"],
+    )
+
+    builder.add_node(
+        "execution_approval",
+        create_execution_approval_node(),
+    )
+
+    builder.add_node(
+        "execution",
+        nodes["execution"],
     )
 
     builder.add_edge(START, "planning")
@@ -223,7 +321,34 @@ def create_agent_graph(
         },
     )
 
-    builder.add_edge("apply_edit", END)
+    builder.add_conditional_edges(
+        "apply_edit",
+        route_after_apply_edit,
+        {
+            "execution_preparation": "execution_preparation",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "execution_preparation",
+        route_after_execution_preparation,
+        {
+            "execution_approval": "execution_approval",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "execution_approval",
+        route_after_execution_approval,
+        {
+            "execution": "execution",
+            END: END,
+        },
+    )
+
+    builder.add_edge("execution", END)
 
     if checkpointer is None:
         checkpointer = InMemorySaver()

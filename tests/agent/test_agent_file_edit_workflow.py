@@ -1,5 +1,9 @@
 import asyncio
 import json
+from pathlib import Path
+from typing import Any
+
+import pytest
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
@@ -232,5 +236,191 @@ def test_rejected_code_edit_does_not_modify_file(tmp_path):
         assert source.read_bytes() == original_content
 
         assert final_state["edit_result"] is None
+
+    asyncio.run(run_test())
+
+
+class FakeExecutionResult:
+    """Successful Docker execution result for workflow tests."""
+
+    status = "succeeded"
+    stderr = ""
+
+    def model_dump(self) -> dict[str, Any]:
+        return {
+            "status": "succeeded",
+            "exit_code": 0,
+            "stdout": "3 passed",
+            "stderr": "",
+            "duration_seconds": 0.5,
+            "output_truncated": False,
+            "command": ["python", "-m", "pytest", "-q"],
+        }
+
+
+class FakeDockerExecutor:
+    """Record Docker calls without starting real containers."""
+
+    calls: list[Any] = []
+
+    def __init__(self, workspace_root: Path) -> None:
+        self.workspace_root = workspace_root
+
+    async def execute(self, request: Any) -> FakeExecutionResult:
+        self.calls.append(request)
+        return FakeExecutionResult()
+
+
+async def advance_to_execution_approval(graph, config, state):
+    """Complete plan and edit approvals and pause for execution approval."""
+
+    await graph.ainvoke(state, config=config)
+
+    await graph.ainvoke(
+        Command(
+            resume={
+                "approved": True,
+                "feedback": "Plan approved.",
+            }
+        ),
+        config=config,
+    )
+
+    result = await graph.ainvoke(
+        Command(
+            resume={
+                "approved": True,
+                "feedback": "Code changes approved.",
+            }
+        ),
+        config=config,
+    )
+
+    return result
+
+
+def test_execution_requires_separate_approval(tmp_path, monkeypatch):
+    async def run_test():
+        source = tmp_path / "main.py"
+        source.write_text(
+            "def greet():\n    return 'Hello'\n",
+            encoding="utf-8",
+        )
+
+        FakeDockerExecutor.calls = []
+
+        monkeypatch.setattr(
+            "forgecode.agent.nodes.DockerExecutor",
+            FakeDockerExecutor,
+        )
+
+        state = create_initial_state()
+        state["execution_command"] = [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+        ]
+
+        graph = create_agent_graph(
+            create_gateway(),
+            workspace_root=tmp_path,
+        )
+
+        config: RunnableConfig = {
+            "configurable": {
+                "thread_id": "execution-rejection-001",
+            }
+        }
+
+        paused_state = await advance_to_execution_approval(
+            graph,
+            config,
+            state,
+        )
+
+        assert paused_state["status"] == "awaiting_execution_approval"
+
+        snapshot = graph.get_state(config)
+        assert snapshot.next == ("execution_approval",)
+
+        # Docker must not run before execution approval.
+        assert FakeDockerExecutor.calls == []
+
+        # Explicitly reject execution.
+        final_state = await graph.ainvoke(
+            Command(
+                resume={
+                    "approved": False,
+                    "feedback": "Execution rejected.",
+                }
+            ),
+            config=config,
+        )
+
+        assert final_state["status"] == "rejected"
+        assert FakeDockerExecutor.calls == []
+
+    asyncio.run(run_test())
+
+
+def test_approved_execution_calls_docker(tmp_path, monkeypatch):
+    async def run_test():
+        source = tmp_path / "main.py"
+        source.write_text(
+            "def greet():\n    return 'Hello'\n",
+            encoding="utf-8",
+        )
+
+        FakeDockerExecutor.calls = []
+
+        monkeypatch.setattr(
+            "forgecode.agent.nodes.DockerExecutor",
+            FakeDockerExecutor,
+        )
+
+        state = create_initial_state()
+        state["execution_command"] = [
+            "python",
+            "-m",
+            "pytest",
+            "-q",
+        ]
+
+        graph = create_agent_graph(
+            create_gateway(),
+            workspace_root=tmp_path,
+        )
+
+        config: RunnableConfig = {
+            "configurable": {
+                "thread_id": "execution-approval-001",
+            }
+        }
+
+        paused_state = await advance_to_execution_approval(
+            graph,
+            config,
+            state,
+        )
+
+        assert paused_state["status"] == "awaiting_execution_approval"
+        assert FakeDockerExecutor.calls == []
+
+        # Explicitly approve execution.
+        final_state = await graph.ainvoke(
+            Command(
+                resume={
+                    "approved": True,
+                    "feedback": "Execution approved.",
+                }
+            ),
+            config=config,
+        )
+
+        assert final_state["status"] == "completed"
+        assert len(FakeDockerExecutor.calls) == 1
+
+        assert final_state["execution_result"]["status"] == "succeeded"
 
     asyncio.run(run_test())
