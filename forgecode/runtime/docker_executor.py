@@ -184,7 +184,9 @@ class DockerExecutor:
             "--env=PYTHONDONTWRITEBYTECODE=1",
             f"--workdir={container_directory}",
             (
-                f"--mount=type=bind,source={snapshot_root or self.boundary.root},target=/workspace,readonly"
+                "--mount=type=bind,"
+                f"source={snapshot_root or self.boundary.root},"
+                "target=/workspace,readonly"
             ),
             self.image,
             *command,
