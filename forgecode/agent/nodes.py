@@ -15,6 +15,12 @@ from forgecode.core.exceptions import (
 from forgecode.model_gateway.gateway import ModelGateway
 from forgecode.repository.context import RepositoryContextBuilder
 from forgecode.repository.source_reader import RepositorySourceReader
+from forgecode.runtime.command_validator import (
+    CommandValidationError,
+    CommandValidator,
+)
+from forgecode.runtime.docker_executor import DockerExecutor
+from forgecode.runtime.execution_schemas import ExecutionRequest
 from forgecode.tools.edit_schemas import FileEditProposal
 
 
@@ -47,6 +53,10 @@ def create_agent_nodes(
         )
         if workspace_root is not None
         else None
+    )
+
+    docker_executor = (
+        DockerExecutor(workspace_root) if workspace_root is not None else None
     )
 
     async def planning_node(state: AgentState) -> dict[str, Any]:
@@ -191,9 +201,13 @@ def create_agent_nodes(
                 approved=True,
             )
 
+            next_status = (
+                "preparing_execution" if state.get("execution_command") else "completed"
+            )
+
             return {
                 "edit_result": result,
-                "status": "completed",
+                "status": next_status,
                 "error": None,
             }
 
@@ -213,9 +227,106 @@ def create_agent_nodes(
                 "error": "ForgeRuntime could not apply the approved edit.",
             }
 
+    async def execution_preparation_node(
+        state: AgentState,
+    ) -> dict[str, Any]:
+        """Validate an execution request without running it."""
+
+        if docker_executor is None:
+            return {
+                "status": "failed",
+                "execution_request": None,
+                "error": "Workspace configuration is required for execution.",
+            }
+
+        command = state.get("execution_command")
+
+        if not command:
+            return {
+                "status": "completed",
+                "execution_request": None,
+                "error": None,
+            }
+
+        try:
+            validated_command = CommandValidator.validate(command)
+
+            request = ExecutionRequest(
+                command=list(validated_command),
+            )
+
+            return {
+                "execution_request": request.model_dump(),
+                "status": "awaiting_execution_approval",
+                "error": None,
+            }
+
+        except (CommandValidationError, ValueError) as exc:
+            return {
+                "status": "failed",
+                "execution_request": None,
+                "error": f"Execution request rejected: {exc}",
+            }
+
+    async def execution_node(
+        state: AgentState,
+    ) -> dict[str, Any]:
+        """Execute a separately approved command in Docker."""
+
+        if docker_executor is None:
+            return {
+                "status": "failed",
+                "error": "Docker execution is unavailable.",
+            }
+
+        request_data = state.get("execution_request")
+
+        if not request_data:
+            return {
+                "status": "failed",
+                "error": "No approved execution request is available.",
+            }
+
+        try:
+            request = ExecutionRequest.model_validate(request_data)
+
+            result = await docker_executor.execute(request)
+
+            result_data = result.model_dump()
+
+            if result.status == "succeeded":
+                return {
+                    "execution_result": result_data,
+                    "status": "completed",
+                    "error": None,
+                }
+
+            return {
+                "execution_result": result_data,
+                "status": "failed",
+                "error": (
+                    result.stderr
+                    or f"Docker execution ended with status: {result.status}."
+                ),
+            }
+
+        except (ValueError, WorkspaceError) as exc:
+            return {
+                "status": "failed",
+                "error": str(exc),
+            }
+
+        except Exception:
+            return {
+                "status": "failed",
+                "error": "ForgeAgent could not complete Docker execution.",
+            }
+
     return {
         "planning": planning_node,
         "validation": validation_node,
         "code_generation": code_generation_node,
         "apply_edit": apply_edit_node,
+        "execution_preparation": execution_preparation_node,
+        "execution": execution_node,
     }
