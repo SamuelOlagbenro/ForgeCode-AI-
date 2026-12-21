@@ -13,6 +13,8 @@ from forgecode.core.exceptions import (
     WorkspaceError,
 )
 from forgecode.model_gateway.gateway import ModelGateway
+from forgecode.repository.context import RepositoryContextBuilder
+from forgecode.repository.source_reader import RepositorySourceReader
 from forgecode.tools.edit_schemas import FileEditProposal
 
 
@@ -22,7 +24,19 @@ def create_agent_nodes(
 ) -> dict[str, Any]:
     """Create ForgeAgent workflow nodes."""
 
-    planner = TaskPlanner(gateway)
+    planner = TaskPlanner(
+        gateway,
+        repository_context_builder=(
+            RepositoryContextBuilder(workspace_root)
+            if workspace_root is not None
+            else None
+        ),
+        source_reader=(
+            RepositorySourceReader(workspace_root)
+            if workspace_root is not None
+            else None
+        ),
+    )
 
     code_generator = (
         CodeEditGenerator(gateway, workspace_root)
@@ -31,7 +45,7 @@ def create_agent_nodes(
     )
 
     async def planning_node(state: AgentState) -> dict[str, Any]:
-        """Generate an implementation plan."""
+        """Generate an implementation plan using repository context."""
 
         try:
             plan = await planner.create_plan(state["task"])
@@ -58,9 +72,7 @@ def create_agent_nodes(
         if not plan:
             return {
                 "status": "failed",
-                "validation_errors": [
-                    "No implementation plan was generated."
-                ],
+                "validation_errors": ["No implementation plan was generated."],
             }
 
         errors: list[str] = []
@@ -75,14 +87,10 @@ def create_agent_nodes(
 
         for index, step in enumerate(steps, start=1):
             if not step.get("title"):
-                errors.append(
-                    f"Step {index} has no title."
-                )
+                errors.append(f"Step {index} has no title.")
 
             if not step.get("description"):
-                errors.append(
-                    f"Step {index} has no description."
-                )
+                errors.append(f"Step {index} has no description.")
 
         if errors:
             return {
@@ -103,10 +111,7 @@ def create_agent_nodes(
         if code_generator is None:
             return {
                 "status": "failed",
-                "error": (
-                    "Workspace configuration is required "
-                    "for code generation."
-                ),
+                "error": ("Workspace configuration is required for code generation."),
             }
 
         target_path = state.get("target_path")
@@ -116,8 +121,7 @@ def create_agent_nodes(
             return {
                 "status": "failed",
                 "error": (
-                    "A target file and approved implementation "
-                    "plan are required."
+                    "A target file and approved implementation plan are required."
                 ),
             }
 
@@ -175,9 +179,7 @@ def create_agent_nodes(
             }
 
         try:
-            proposal = FileEditProposal.model_validate(
-                proposal_data
-            )
+            proposal = FileEditProposal.model_validate(proposal_data)
 
             result = code_generator.file_editor.apply(
                 proposal,

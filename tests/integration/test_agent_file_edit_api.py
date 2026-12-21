@@ -19,8 +19,7 @@ VALID_PLAN = {
         {
             "title": "Update greeting function",
             "description": (
-                "Modify the greeting function to return "
-                "the requested text."
+                "Modify the greeting function to return the requested text."
             ),
         }
     ],
@@ -30,10 +29,7 @@ VALID_PLAN = {
 
 
 GENERATED_CODE = {
-    "new_content": (
-        "def greet():\n"
-        "    return 'Hello ForgeCode'\n"
-    ),
+    "new_content": ("def greet():\n    return 'Hello ForgeCode'\n"),
     "reason": "Updated the greeting function.",
 }
 
@@ -43,6 +39,7 @@ class FakeModelGateway(ModelGateway):
 
     def __init__(self) -> None:
         self.responses = [
+            json.dumps({"paths": ["main.py"]}),
             json.dumps(VALID_PLAN),
             json.dumps(GENERATED_CODE),
         ]
@@ -184,9 +181,7 @@ def test_api_applies_code_after_second_approval(tmp_path):
 
     source = workspace / "main.py"
 
-    source.write_bytes(
-        b"def greet():\n    return 'Hello'\n"
-    )
+    source.write_bytes(b"def greet():\n    return 'Hello'\n")
 
     with client:
         thread_id = start_file_edit_task(client)
@@ -212,10 +207,7 @@ def test_api_applies_code_after_second_approval(tmp_path):
         assert result["status"] == "completed"
         assert result["edit_result"]["path"] == "main.py"
 
-        assert source.read_bytes() == (
-            b"def greet():\n"
-            b"    return 'Hello ForgeCode'\n"
-        )
+        assert source.read_bytes() == (b"def greet():\n    return 'Hello ForgeCode'\n")
 
     app.dependency_overrides.clear()
 
