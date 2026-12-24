@@ -416,18 +416,21 @@ ForgeCode AI remains an experimental project.
 
 ## 11. Roadmap
 
-| Phase | Objective                       | Status      |
-| ----- | ------------------------------- | ----------- |
-| 1     | Project foundation              | Completed   |
-| 2     | Core application infrastructure | Completed   |
-| 3     | Model Gateway                   | Completed   |
-| 4     | QLoRA fine-tuning               | Completed   |
-| 5     | LangGraph agent                 | Completed   |
-| 6     | Repository intelligence         | Implemented |
-| 7     | Secure execution runtime        | Completed   |
-| 8     | Developer interface             | Planned     |
-| 9     | AWS deployment                  | Planned     |
-| 10    | Evaluation and observability    | Planned     |
+| Phase | Objective                              | Status                    |
+| ----- | -------------------------------------- | ------------------------- |
+| 1     | Project foundation                     | Completed                 |
+| 2     | Core application infrastructure        | Completed                 |
+| 3     | Model Gateway                          | Completed                 |
+| 4     | QLoRA fine-tuning                      | Completed                 |
+| 5     | LangGraph agent architecture           | Implemented               |
+| 6     | Repository intelligence                | Implemented               |
+| 7     | Secure execution runtime               | Completed                 |
+| 8     | Multi-file editing engine              | Implemented               |
+| 9     | Autonomous testing and debugging       | Completed |
+| 10    | Autonomous self-correction loops       | Planned                   |
+| 11    | Evaluation and observability            | Planned                   |
+| 12    | Developer interface (ForgeStudio)      | Planned                   |
+| 13    | AWS deployment and production infrastructure | Planned             |
 
 ---
 
