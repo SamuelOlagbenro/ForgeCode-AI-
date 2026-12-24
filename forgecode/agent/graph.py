@@ -157,6 +157,59 @@ def create_execution_approval_node():
     return execution_approval_node
 
 
+def create_test_approval_node():
+    """Pause until a human approves the prepared test execution."""
+
+    async def test_approval_node(state: AgentState) -> dict[str, Any]:
+        prepared = state.get("prepared_test_run")
+
+        if not isinstance(prepared, dict):
+            return {
+                "status": "failed",
+                "error": "No prepared test request is available for approval.",
+            }
+
+        request = prepared.get("execution_request")
+
+        if not isinstance(request, dict):
+            return {
+                "status": "failed",
+                "error": "No valid test execution command is available.",
+            }
+
+        decision = interrupt({
+            "type": "test_execution_approval",
+            "message": "Review the discovered tests and approve execution.",
+            "test_files": prepared.get("test_files", []),
+            "total_test_files": prepared.get("total_test_files", 0),
+            "command": request.get("command"),
+            "timeout_seconds": request.get("timeout_seconds"),
+            "memory_limit_mb": request.get("memory_limit_mb"),
+            "cpu_limit": request.get("cpu_limit"),
+        })
+
+        if not isinstance(decision, dict):
+            return {
+                "status": "rejected",
+                "feedback": "Invalid test approval response.",
+            }
+
+        approved = decision.get("approved")
+
+        if not isinstance(approved, bool):
+            return {
+                "status": "rejected",
+                "feedback": "Test approval must be a boolean value.",
+            }
+
+        return {
+            "status": "testing" if approved else "rejected",
+            "feedback": str(decision.get("feedback", "")),
+        }
+
+    return test_approval_node
+
+
 def route_after_planning(state: AgentState) -> str:
     """Determine whether planning succeeded."""
 
@@ -205,7 +258,10 @@ def route_after_edit_approval(state: AgentState) -> str:
 
 
 def route_after_apply_edit(state: AgentState) -> str:
-    """Continue only when execution preparation was requested."""
+    """Route approved edits to testing or standalone execution."""
+
+    if state["status"] == "discovering_tests":
+        return "test_discovery"
 
     if state["status"] == "preparing_execution":
         return "execution_preparation"
@@ -228,6 +284,30 @@ def route_after_execution_approval(state: AgentState) -> str:
     if state["status"] == "executing":
         return "execution"
 
+    return END
+
+
+def route_after_test_discovery(state: AgentState) -> str:
+    if state["status"] == "preparing_tests":
+        return "test_preparation"
+    return END
+
+
+def route_after_test_preparation(state: AgentState) -> str:
+    if state["status"] == "awaiting_test_approval":
+        return "test_approval"
+    return END
+
+
+def route_after_test_approval(state: AgentState) -> str:
+    if state["status"] == "testing":
+        return "test_execution"
+    return END
+
+
+def route_after_test_execution(state: AgentState) -> str:
+    if state["status"] == "analyzing_tests":
+        return "test_analysis"
     return END
 
 
@@ -283,6 +363,12 @@ def create_agent_graph(
         nodes["execution"],
     )
 
+    builder.add_node("test_discovery", nodes["test_discovery"])
+    builder.add_node("test_preparation", nodes["test_preparation"])
+    builder.add_node("test_approval", create_test_approval_node())
+    builder.add_node("test_execution", nodes["test_execution"])
+    builder.add_node("test_analysis", nodes["test_analysis"])
+
     builder.add_edge(START, "planning")
 
     builder.add_conditional_edges(
@@ -334,6 +420,7 @@ def create_agent_graph(
         "apply_edit",
         route_after_apply_edit,
         {
+            "test_discovery": "test_discovery",
             "execution_preparation": "execution_preparation",
             END: END,
         },
@@ -358,6 +445,44 @@ def create_agent_graph(
     )
 
     builder.add_edge("execution", END)
+
+    builder.add_conditional_edges(
+        "test_discovery",
+        route_after_test_discovery,
+        {
+            "test_preparation": "test_preparation",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "test_preparation",
+        route_after_test_preparation,
+        {
+            "test_approval": "test_approval",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "test_approval",
+        route_after_test_approval,
+        {
+            "test_execution": "test_execution",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "test_execution",
+        route_after_test_execution,
+        {
+            "test_analysis": "test_analysis",
+            END: END,
+        },
+    )
+
+    builder.add_edge("test_analysis", END)
 
     if checkpointer is None:
         checkpointer = InMemorySaver()

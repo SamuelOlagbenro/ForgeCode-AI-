@@ -13,6 +13,7 @@ from forgecode.model_gateway.schemas import (
     CompletionRequest,
     ModelResponse,
 )
+from forgecode.runtime.execution_schemas import ExecutionResult
 
 VALID_PLAN = {
     "objective": "Update the application greeting function.",
@@ -75,12 +76,25 @@ def create_initial_state() -> AgentState:
 
 
 def create_gateway() -> SequencedFakeModelGateway:
-    """Create a model gateway with planning and coding responses."""
+    """Create the standard three-response model gateway."""
 
     return SequencedFakeModelGateway(
         responses=[
             json.dumps({"paths": ["main.py"]}),
             json.dumps(VALID_PLAN),
+            json.dumps(GENERATED_CODE),
+        ]
+    )
+
+
+def create_testing_gateway() -> SequencedFakeModelGateway:
+    """Create a gateway for workspaces with additional test files."""
+
+    return SequencedFakeModelGateway(
+        responses=[
+            json.dumps({"paths": ["main.py"]}),
+            json.dumps(VALID_PLAN),
+            json.dumps({"paths": []}),
             json.dumps(GENERATED_CODE),
         ]
     )
@@ -243,13 +257,14 @@ class FakeExecutionResult:
 
     status = "succeeded"
     stderr = ""
+    stdout = "3 passed in 0.5s"
 
     def model_dump(self) -> dict[str, Any]:
         return {
             "status": "succeeded",
             "exit_code": 0,
-            "stdout": "3 passed",
-            "stderr": "",
+            "stdout": self.stdout,
+            "stderr": self.stderr,
             "duration_seconds": 0.5,
             "output_truncated": False,
             "command": ["python", "-m", "pytest", "-q"],
@@ -264,9 +279,18 @@ class FakeDockerExecutor:
     def __init__(self, workspace_root: Path) -> None:
         self.workspace_root = workspace_root
 
-    async def execute(self, request: Any) -> FakeExecutionResult:
+    async def execute(self, request: Any) -> ExecutionResult:
         self.calls.append(request)
-        return FakeExecutionResult()
+
+        return ExecutionResult(
+            status="succeeded",
+            exit_code=0,
+            stdout="3 passed in 0.5s",
+            stderr="",
+            duration_seconds=0.5,
+            output_truncated=False,
+            command=request.command,
+        )
 
 
 async def advance_to_execution_approval(graph, config, state):
@@ -420,5 +444,166 @@ def test_approved_execution_calls_docker(tmp_path, monkeypatch):
         assert len(FakeDockerExecutor.calls) == 1
 
         assert final_state["execution_result"]["status"] == "succeeded"
+
+    asyncio.run(run_test())
+
+
+async def advance_to_test_approval(graph, config, state):
+    """Complete plan and edit approvals and pause for test approval."""
+
+    await graph.ainvoke(state, config=config)
+
+    await graph.ainvoke(
+        Command(
+            resume={
+                "approved": True,
+                "feedback": "Plan approved.",
+            }
+        ),
+        config=config,
+    )
+
+    return await graph.ainvoke(
+        Command(
+            resume={
+                "approved": True,
+                "feedback": "Code changes approved.",
+            }
+        ),
+        config=config,
+    )
+
+
+def test_testing_workflow_requires_separate_approval(tmp_path, monkeypatch):
+    async def run_test():
+        source = tmp_path / "main.py"
+        source.write_text(
+            "def greet():\n    return 'Hello'\n",
+            encoding="utf-8",
+        )
+
+        test_file = tmp_path / "tests" / "test_sample.py"
+        test_file.parent.mkdir(parents=True)
+        test_file.write_text(
+            "def test_sample():\n    assert True\n",
+            encoding="utf-8",
+        )
+
+        FakeDockerExecutor.calls = []
+
+        monkeypatch.setattr(
+            "forgecode.agent.nodes.DockerExecutor",
+            FakeDockerExecutor,
+        )
+
+        state = create_initial_state()
+        state["run_tests"] = True
+
+        graph = create_agent_graph(
+            create_testing_gateway(),
+            workspace_root=tmp_path,
+        )
+
+        config: RunnableConfig = {
+            "configurable": {
+                "thread_id": "test-approval-rejection-001",
+            }
+        }
+
+        paused_state = await advance_to_test_approval(
+            graph,
+            config,
+            state,
+        )
+
+        assert paused_state["status"] == "awaiting_test_approval"
+        assert paused_state["test_discovery"]["test_files"] == [
+            "tests/test_sample.py",
+        ]
+
+        snapshot = graph.get_state(config)
+        assert snapshot.next == ("test_approval",)
+
+        # Test preparation must not execute Docker.
+        assert FakeDockerExecutor.calls == []
+
+        final_state = await graph.ainvoke(
+            Command(
+                resume={
+                    "approved": False,
+                    "feedback": "Test execution rejected.",
+                }
+            ),
+            config=config,
+        )
+
+        assert final_state["status"] == "rejected"
+        assert FakeDockerExecutor.calls == []
+
+    asyncio.run(run_test())
+
+
+def test_approved_testing_workflow_executes_and_analyzes(tmp_path, monkeypatch):
+    async def run_test():
+        source = tmp_path / "main.py"
+        source.write_text(
+            "def greet():\n    return 'Hello'\n",
+            encoding="utf-8",
+        )
+
+        test_file = tmp_path / "tests" / "test_sample.py"
+        test_file.parent.mkdir(parents=True)
+        test_file.write_text(
+            "def test_sample():\n    assert True\n",
+            encoding="utf-8",
+        )
+
+        FakeDockerExecutor.calls = []
+
+        monkeypatch.setattr(
+            "forgecode.agent.nodes.DockerExecutor",
+            FakeDockerExecutor,
+        )
+
+        state = create_initial_state()
+        state["run_tests"] = True
+
+        graph = create_agent_graph(
+            create_testing_gateway(),
+            workspace_root=tmp_path,
+        )
+
+        config: RunnableConfig = {
+            "configurable": {
+                "thread_id": "test-approval-success-001",
+            }
+        }
+
+        paused_state = await advance_to_test_approval(
+            graph,
+            config,
+            state,
+        )
+
+        assert paused_state["status"] == "awaiting_test_approval"
+        assert FakeDockerExecutor.calls == []
+
+        final_state = await graph.ainvoke(
+            Command(
+                resume={
+                    "approved": True,
+                    "feedback": "Test execution approved.",
+                }
+            ),
+            config=config,
+        )
+
+        assert final_state["status"] == "completed"
+        assert len(FakeDockerExecutor.calls) == 1
+
+        assert final_state["test_result"]["status"] == "succeeded"
+        assert final_state["test_result"]["diagnostics"]["passed"] == 3
+
+        assert final_state["failure_analysis"]["status"] == "no_failures"
 
     asyncio.run(run_test())
