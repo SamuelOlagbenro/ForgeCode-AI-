@@ -7,7 +7,7 @@ class AgentState(TypedDict):
     task: str
 
     target_path: str | None
-
+    edit_mode: NotRequired[Literal["single", "multi"]]
     plan: dict[str, Any] | None
 
     proposal: dict[str, Any] | None

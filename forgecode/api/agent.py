@@ -88,6 +88,7 @@ async def create_agent_task(
     initial_state: AgentState = {
         "task": request.task,
         "target_path": request.target_path,
+        "edit_mode": request.edit_mode,
         "plan": None,
         "proposal": None,
         "edit_preview": None,
