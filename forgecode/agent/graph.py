@@ -1,4 +1,4 @@
-from pathlib import Path
+﻿from pathlib import Path
 from typing import Any
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -52,24 +52,35 @@ def create_edit_approval_node():
     ) -> dict[str, Any]:
         preview = state.get("edit_preview")
 
-        if not preview:
+        if not isinstance(preview, dict):
             return {
                 "status": "failed",
-                "error": "No code-edit preview is available.",
+                "error": "No valid code-edit preview is available.",
             }
 
         proposal = state.get("proposal") or {}
+        edit_mode = state.get("edit_mode", "single")
 
-        decision = interrupt(
-            {
+        if edit_mode == "multi":
+            approval_payload = {
+                "type": "multi_file_edit_approval",
+                "message": "Review all proposed file changes before applying them.",
+                "files": preview.get("files", []),
+                "total_files": preview.get("total_files", 0),
+                "changed_files": preview.get("changed_files", 0),
+                "unchanged_files": preview.get("unchanged_files", 0),
+            }
+        else:
+            approval_payload = {
                 "type": "code_edit_approval",
-                "message": ("Review the proposed file changes before applying them."),
-                "path": preview["path"],
-                "diff": preview["diff"],
-                "has_changes": preview["has_changes"],
+                "message": "Review the proposed file changes before applying them.",
+                "path": preview.get("path"),
+                "diff": preview.get("diff"),
+                "has_changes": preview.get("has_changes"),
                 "reason": proposal.get("reason", ""),
             }
-        )
+
+        decision = interrupt(approval_payload)
 
         if not isinstance(decision, dict):
             return {
@@ -91,7 +102,6 @@ def create_edit_approval_node():
         }
 
     return edit_approval_node
-
 
 def create_execution_approval_node():
     """Pause execution until a human approves the exact Docker command."""
@@ -171,11 +181,10 @@ def route_after_plan_approval(state: AgentState) -> str:
     if state["status"] != "approved":
         return END
 
-    if state.get("target_path"):
+    if state.get("edit_mode") == "multi" or state.get("target_path"):
         return "code_generation"
 
     return END
-
 
 def route_after_code_generation(state: AgentState) -> str:
     """Determine whether code generation produced a reviewable proposal."""

@@ -14,6 +14,11 @@ class AgentTaskRequest(BaseModel):
         max_length=10000,
     )
 
+    edit_mode: Literal["single", "multi"] = Field(
+        default="single",
+        description="Choose single-file or multi-file editing mode.",
+    )
+
     target_path: str | None = Field(
         default=None,
         min_length=1,

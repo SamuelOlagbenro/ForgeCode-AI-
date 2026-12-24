@@ -33,9 +33,11 @@ The goal is to create an intelligent software engineering assistant capable of u
 ![Git](https://img.shields.io/badge/Git-F05032?style=for-the-badge&logo=git&logoColor=white)
 ![GitHub](https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white)
 
-### Planned Infrastructure
+### Runtime & Infrastructure
 
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+
+### Planned Infrastructure
 ![AWS](https://img.shields.io/badge/AWS-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white)
@@ -105,37 +107,36 @@ The architecture is a target design. Several components are still under developm
 
 ### Implemented
 
-- FastAPI application foundation.
-- Centralised configuration management using Pydantic Settings.
-- Structured JSON logging.
-- Custom application exception hierarchy.
-- Request ID middleware.
-- Application startup and shutdown management.
-- Liveness and readiness endpoints.
-- Unit and integration testing foundation.
-- Python linting and static type-checking configuration.
+- FastAPI application foundation and centralized configuration.
+- Structured JSON logging, request ID middleware and health endpoints.
+- Centralized Model Gateway and inference abstraction.
+- Qwen2.5-Coder-3B-Instruct QLoRA fine-tuning workflow.
+- LangGraph agent orchestration and human approval workflows.
+- Repository indexing, metadata analysis and selected source-code retrieval.
+- Workspace-aware filesystem tools and path validation.
+- Approval-gated single-file code editing.
+- Docker-based isolated code execution.
+- Sanitized and bounded workspace snapshots.
+- Command allowlisting and execution validation.
+- Non-root containers, disabled networking and read-only workspace mounts.
+- CPU, memory, process, timeout and output limits.
+- Container cleanup after completion, timeout and task cancellation.
+- GitHub Actions CI across Python 3.11, 3.12, 3.13 and 3.14.
+- Automated testing, Ruff linting and BasedPyright type checking.
 
 ### Under Development
 
-- Model Gateway and inference abstraction.
-- Qwen coding model integration.
-- LangGraph agent orchestration.
-- Repository indexing and contextual retrieval.
-- File management and Git tools.
-- Human approval workflows.
-- Fine-tuning dataset preparation.
-- QLoRA training pipeline.
+- Multi-file code generation and modification.
+- Autonomous debugging and iterative testing loops.
+- Persistent agent memory and durable checkpoints.
+- Developer workspace interface.
+- Advanced model evaluation and observability.
 
 ### Planned
 
-- Autonomous debugging and testing loops.
-- Secure sandbox execution.
-- Multi-file code modification.
-- Code review and security analysis.
-- Persistent agent memory.
-- Developer workspace interface.
-- AWS deployment.
-- CI/CD automation and production monitoring.
+- AWS deployment and cloud infrastructure.
+- Production-grade evaluation benchmarks.
+- Extended integrations for developer workflows.
 
 ---
 
@@ -301,7 +302,11 @@ python -m ruff format --check .
 python -m basedpyright forgecode tests
 ```
 
-The intention is to maintain reliable, readable, testable and maintainable application code.
+GitHub Actions validates the project across Python 3.11?3.14.
+A separate quality job runs Ruff and BasedPyright.
+
+The intention is to maintain reliable, readable, testable
+and maintainable application code.
 
 ---
 
@@ -385,13 +390,27 @@ ForgeCode AI is being developed with the following engineering principles:
 
 ## 10. Security Considerations
 
-Executing AI-generated code introduces security risks.
+ForgeCode AI executes validated developer commands inside a restricted
+Docker container.
 
-The project intends to use isolated execution environments, workspace restrictions, execution limits and approval mechanisms.
+The execution runtime includes:
 
-Generated code must not automatically receive unrestricted access to the host operating system, credentials or network resources.
+- Non-root container execution.
+- Disabled container networking.
+- Read-only container filesystem and workspace mount.
+- Dropped Linux capabilities and no-new-privileges.
+- CPU, memory and process limits.
+- Execution timeouts and bounded output.
+- Sanitized workspace snapshots that exclude sensitive files.
+- Command allowlisting and workspace path validation.
+- Container cleanup after completion, timeout or cancellation.
+- Human approval before execution.
 
-ForgeCode AI is an experimental project and is not currently intended for unrestricted production execution.
+These controls reduce execution risk but do not guarantee complete isolation.
+Docker shares the host kernel, so additional hardening is necessary before
+unrestricted production use.
+
+ForgeCode AI remains an experimental project.
 
 ---
 
@@ -401,11 +420,11 @@ ForgeCode AI is an experimental project and is not currently intended for unrest
 | ----- | ------------------------------- | ----------- |
 | 1     | Project foundation              | Completed   |
 | 2     | Core application infrastructure | Completed   |
-| 3     | Model Gateway                   | completed   |
-| 4     | QLoRA fine-tuning               | completed   |
-| 5     | LangGraph agent                 | completed   |
-| 6     | Repository intelligence         | implemented |
-| 7     | Secure execution runtime        | In-progress |
+| 3     | Model Gateway                   | Completed   |
+| 4     | QLoRA fine-tuning               | Completed   |
+| 5     | LangGraph agent                 | Completed   |
+| 6     | Repository intelligence         | Implemented |
+| 7     | Secure execution runtime        | Completed   |
 | 8     | Developer interface             | Planned     |
 | 9     | AWS deployment                  | Planned     |
 | 10    | Evaluation and observability    | Planned     |

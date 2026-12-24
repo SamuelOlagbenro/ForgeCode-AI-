@@ -1,10 +1,11 @@
-from pathlib import Path
+﻿from pathlib import Path
 from typing import Any
 
 from forgecode.agent.code_generator import (
     CodeEditGenerator,
     CodeGenerationError,
 )
+from forgecode.agent.multi_file_generator import MultiFileCodeGenerator
 from forgecode.agent.planner import PlanningError, TaskPlanner
 from forgecode.agent.schemas import TaskPlan
 from forgecode.agent.state import AgentState
@@ -22,6 +23,7 @@ from forgecode.runtime.command_validator import (
 from forgecode.runtime.docker_executor import DockerExecutor
 from forgecode.runtime.execution_schemas import ExecutionRequest
 from forgecode.tools.edit_schemas import FileEditProposal
+from forgecode.tools.multi_file_schemas import MultiFileEditProposal
 
 
 def create_agent_nodes(
@@ -46,6 +48,18 @@ def create_agent_nodes(
 
     code_generator = (
         CodeEditGenerator(
+            gateway,
+            workspace_root,
+            repository_context_builder=repository_context_builder,
+            source_reader=repository_source_reader,
+        )
+        if workspace_root is not None
+        else None
+    )
+
+
+    multi_file_generator = (
+        MultiFileCodeGenerator(
             gateway,
             workspace_root,
             repository_context_builder=repository_context_builder,
@@ -121,27 +135,54 @@ def create_agent_nodes(
     async def code_generation_node(
         state: AgentState,
     ) -> dict[str, Any]:
-        """Generate a file-edit proposal and its preview."""
+        """Generate a single-file or multi-file edit proposal."""
 
-        if code_generator is None:
-            return {
-                "status": "failed",
-                "error": ("Workspace configuration is required for code generation."),
-            }
-
-        target_path = state.get("target_path")
         plan_data = state.get("plan")
 
-        if not target_path or not plan_data:
+        if not plan_data:
             return {
                 "status": "failed",
-                "error": (
-                    "A target file and approved implementation plan are required."
-                ),
+                "error": "An approved implementation plan is required.",
             }
 
         try:
             plan = TaskPlan.model_validate(plan_data)
+            edit_mode = state.get("edit_mode", "single")
+
+            if edit_mode == "multi":
+                if multi_file_generator is None:
+                    return {
+                        "status": "failed",
+                        "error": "Multi-file workspace configuration is unavailable.",
+                    }
+
+                proposal = await multi_file_generator.generate_proposal(
+                    task=state["task"],
+                    plan=plan,
+                )
+
+                preview = multi_file_generator.editor.preview(proposal)
+
+                return {
+                    "proposal": proposal.model_dump(),
+                    "edit_preview": preview.model_dump(),
+                    "status": "awaiting_edit_approval",
+                    "error": None,
+                }
+
+            if code_generator is None:
+                return {
+                    "status": "failed",
+                    "error": "Workspace configuration is required.",
+                }
+
+            target_path = state.get("target_path")
+
+            if not target_path:
+                return {
+                    "status": "failed",
+                    "error": "A target file is required for single-file editing.",
+                }
 
             proposal = await code_generator.generate_proposal(
                 task=state["task"],
@@ -158,11 +199,7 @@ def create_agent_nodes(
                 "error": None,
             }
 
-        except (
-            CodeGenerationError,
-            WorkspaceError,
-            ValueError,
-        ) as exc:
+        except (CodeGenerationError, WorkspaceError, ValueError) as exc:
             return {
                 "status": "failed",
                 "error": str(exc),
@@ -171,19 +208,12 @@ def create_agent_nodes(
         except Exception:
             return {
                 "status": "failed",
-                "error": "ForgeAgent could not generate the file edit.",
+                "error": "ForgeAgent could not generate the proposed edits.",
             }
-
     async def apply_edit_node(
         state: AgentState,
     ) -> dict[str, Any]:
-        """Apply a proposed file edit after human approval."""
-
-        if code_generator is None:
-            return {
-                "status": "failed",
-                "error": "Workspace configuration is unavailable.",
-            }
+        """Apply approved single-file or multi-file edits."""
 
         proposal_data = state.get("proposal")
 
@@ -194,19 +224,46 @@ def create_agent_nodes(
             }
 
         try:
-            proposal = FileEditProposal.model_validate(proposal_data)
+            edit_mode = state.get("edit_mode", "single")
 
-            result = code_generator.file_editor.apply(
-                proposal,
-                approved=True,
-            )
+            if edit_mode == "multi":
+                if multi_file_generator is None:
+                    return {
+                        "status": "failed",
+                        "error": "Multi-file workspace configuration is unavailable.",
+                    }
+
+                proposal = MultiFileEditProposal.model_validate(proposal_data)
+
+                result = multi_file_generator.editor.apply(
+                    proposal,
+                    approved=True,
+                )
+                result_data = result.model_dump()
+
+            else:
+                if code_generator is None:
+                    return {
+                        "status": "failed",
+                        "error": "Workspace configuration is unavailable.",
+                    }
+
+                proposal = FileEditProposal.model_validate(proposal_data)
+
+                result = code_generator.file_editor.apply(
+                    proposal,
+                    approved=True,
+                )
+                result_data = result
 
             next_status = (
-                "preparing_execution" if state.get("execution_command") else "completed"
+                "preparing_execution"
+                if state.get("execution_command")
+                else "completed"
             )
 
             return {
-                "edit_result": result,
+                "edit_result": result_data,
                 "status": next_status,
                 "error": None,
             }
@@ -224,9 +281,8 @@ def create_agent_nodes(
         except Exception:
             return {
                 "status": "failed",
-                "error": "ForgeRuntime could not apply the approved edit.",
+                "error": "ForgeRuntime could not apply the approved edits.",
             }
-
     async def execution_preparation_node(
         state: AgentState,
     ) -> dict[str, Any]:
