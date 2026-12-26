@@ -24,7 +24,6 @@ The project is designed to do more than generate isolated code snippets. ForgeCo
 
 **Current milestone:** Stage 11 - evaluation and observation  
 
-**Next milestone:** Stage 10 — Autonomous Self-Correction and Engineering Loops. T
 
 > ForgeCode AI is an experimental engineering project under active development.
 
