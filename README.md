@@ -361,8 +361,8 @@ These controls reduce execution risk but do not guarantee complete isolation. Do
 | 7 | Secure execution runtime | Completed |
 | 8 | Multi-file editing engine | Completed |
 | 9 | Autonomous testing and failure analysis | Completed |
-| 10 | Autonomous self-correction and engineering loops | **Next** |
-| 11 | Evaluation and observability | Planned |
+| 10 | Autonomous self-correction and engineering loops | completed |
+| 11 | Evaluation and observability | **next** |
 | 12 | Developer interface (ForgeStudio) | Planned |
 | 13 | AWS deployment and production infrastructure | Planned |
 
