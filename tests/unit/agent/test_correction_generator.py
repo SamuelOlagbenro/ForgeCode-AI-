@@ -251,7 +251,11 @@ async def test_rejects_empty_failure_context(
 
     empty_context = FailureContext.model_construct(
         summary="No source files available.",
-        failure_analysis={"status": "unavailable", "summary": "Unable to inspect the failure.", "findings": []},
+        failure_analysis={
+            "status": "unavailable",
+            "summary": "Unable to inspect the failure.",
+            "findings": [],
+        },
         failed_test_ids=[],
         failure_categories=[],
         relevant_source_files={},
@@ -330,7 +334,11 @@ async def test_enforces_maximum_file_limit(
 
     context = FailureContext.model_construct(
         summary="Multiple files need correction.",
-        failure_analysis={"status": "analyzed", "summary": "Two files contain defects.", "findings": []},
+        failure_analysis={
+            "status": "analyzed",
+            "summary": "Two files contain defects.",
+            "findings": [],
+        },
         failed_test_ids=[],
         failure_categories=["assertion_failure"],
         relevant_source_files={
