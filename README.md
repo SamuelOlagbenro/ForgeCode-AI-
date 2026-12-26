@@ -22,9 +22,9 @@ ForgeCode AI is an open-source project exploring autonomous software engineering
 
 The project is designed to do more than generate isolated code snippets. ForgeCode AI can inspect a repository, plan an engineering task, prepare single-file or multi-file changes, request human approval, execute commands in an isolated Docker runtime, and interpret test results.
 
-**Current milestone:** Stage 9 — Autonomous Testing and Failure Analysis is complete and merged into `main`.
+**Current milestone:** Stage 11 - evaluation and observation  
 
-**Next milestone:** Stage 10 — Autonomous Self-Correction and Engineering Loops. This is the next planned development stage; iterative autonomous correction is not yet presented as an implemented capability.
+**Next milestone:** Stage 10 — Autonomous Self-Correction and Engineering Loops. T
 
 > ForgeCode AI is an experimental engineering project under active development.
 
