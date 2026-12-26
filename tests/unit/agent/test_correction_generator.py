@@ -39,27 +39,42 @@ def workspace(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def failure_context() -> FailureContext:
+def failure_context(workspace: Path) -> FailureContext:
     """Create a failure context for generator tests."""
 
-    return FailureContext.model_construct(
+    source_content = (
+        workspace / "src" / "app.py"
+    ).read_bytes().decode("utf-8")
+
+    failure_analysis = {
+        "status": "analyzed",
+        "summary": "A unit test failed.",
+        "findings": [
+            {
+                "test_id": "tests/test_app.py::test_calculate",
+                "category": "assertion_failure",
+                "recommended_investigation": (
+                    "Inspect the calculate function's return value."
+                ),
+            }
+        ],
+    }
+
+    return FailureContext(
         summary="A unit test failed.",
-        failure_analysis="The calculate function returns an incorrect value.",
-        failed_test_ids=["tests/test_app.py::test_calculate"],
+        failure_analysis=failure_analysis,
+        failed_test_ids=[
+            "tests/test_app.py::test_calculate"
+        ],
         failure_categories=["assertion_failure"],
         relevant_source_files={
-            "src/app.py": (
-                "def calculate():\n"
-                "    return 1\n"
-            ),
+            "src/app.py": source_content,
         },
         previous_attempts=[],
         recommended_investigations=[],
         omitted_paths=[],
-        total_source_characters=31,
+        total_source_characters=len(source_content),
     )
-
-
 @pytest.fixture
 def gateway() -> MagicMock:
     """Create a mocked asynchronous model gateway."""
@@ -236,7 +251,7 @@ async def test_rejects_empty_failure_context(
 
     empty_context = FailureContext.model_construct(
         summary="No source files available.",
-        failure_analysis="Unable to inspect the failure.",
+        failure_analysis={"status": "unavailable", "summary": "Unable to inspect the failure.", "findings": []},
         failed_test_ids=[],
         failure_categories=[],
         relevant_source_files={},
@@ -315,7 +330,7 @@ async def test_enforces_maximum_file_limit(
 
     context = FailureContext.model_construct(
         summary="Multiple files need correction.",
-        failure_analysis="Two files contain defects.",
+        failure_analysis={"status": "analyzed", "summary": "Two files contain defects.", "findings": []},
         failed_test_ids=[],
         failure_categories=["assertion_failure"],
         relevant_source_files={
