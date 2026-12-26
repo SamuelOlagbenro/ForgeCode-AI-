@@ -1,4 +1,10 @@
-﻿from typing import Literal
+"""Deterministic analysis of pytest failures."""
+
+from __future__ import annotations
+
+import re
+from pathlib import PurePosixPath
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -16,6 +22,10 @@ FailureCategory = Literal[
     "unknown",
 ]
 
+_WORKSPACE_FRAME_PATTERN = re.compile(
+    r"File\s+[\"'](?P<path>/workspace/[^\"']+\.py)[\"']"
+)
+
 
 class FailureFinding(BaseModel):
     """A classified test failure with supporting diagnostic evidence."""
@@ -29,6 +39,7 @@ class FailureFinding(BaseModel):
     likely_cause: str
     evidence: list[str] = Field(default_factory=list)
     recommended_investigation: str
+    source_paths: list[str] = Field(default_factory=list)
 
 
 class FailureAnalysis(BaseModel):
@@ -43,7 +54,7 @@ class FailureAnalysis(BaseModel):
 
 
 class FailureAnalyzer:
-    """Classify pytest failures using deterministic diagnostic rules."""
+    """Classify pytest failures and extract workspace-local traceback paths."""
 
     __test__ = False
 
@@ -119,6 +130,44 @@ class FailureAnalyzer:
             "Check denominator values and zero-value handling.",
         ),
     }
+
+    @staticmethod
+    def _extract_source_paths(traceback: str | None) -> list[str]:
+        """Return safe Python paths from the sandbox's fixed mount point.
+
+        Test execution always mounts a sanitized workspace at ``/workspace``.
+        Absolute host paths and paths outside that mount are deliberately
+        ignored, so diagnostic output cannot cause arbitrary file reads.
+        """
+
+        if not traceback:
+            return []
+
+        paths: list[str] = []
+        seen: set[str] = set()
+
+        for match in _WORKSPACE_FRAME_PATTERN.finditer(traceback):
+            raw_path = match.group("path")
+            relative = raw_path.removeprefix("/workspace/")
+            normalized = relative.replace("\\", "/")
+            parsed = PurePosixPath(normalized)
+
+            if (
+                not normalized
+                or parsed.is_absolute()
+                or ".." in parsed.parts
+                or ":" in normalized
+                or not normalized.endswith(".py")
+            ):
+                continue
+
+            candidate = parsed.as_posix()
+
+            if candidate not in seen:
+                seen.add(candidate)
+                paths.append(candidate)
+
+        return paths
 
     @staticmethod
     def _evidence(message: str, traceback: str | None) -> list[str]:
@@ -205,6 +254,7 @@ class FailureAnalyzer:
                         failure.traceback,
                     ),
                     recommended_investigation=investigation,
+                    source_paths=self._extract_source_paths(failure.traceback),
                 )
             )
 
@@ -241,6 +291,7 @@ class FailureAnalyzer:
                     recommended_investigation=(
                         "Inspect the complete execution output and traceback."
                     ),
+                    source_paths=self._extract_source_paths(result.raw_output),
                 )
             )
 
