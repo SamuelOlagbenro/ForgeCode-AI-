@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 from typing import Any
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -6,6 +6,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
 from forgecode.agent.nodes import create_agent_nodes
+from forgecode.agent.self_correction import (
+    SelfCorrectionController,
+    SelfCorrectionState,
+)
 from forgecode.agent.state import AgentState
 from forgecode.model_gateway.gateway import ModelGateway
 
@@ -102,6 +106,107 @@ def create_edit_approval_node():
         }
 
     return edit_approval_node
+
+def create_correction_approval_node():
+    """Pause until a human explicitly approves a generated correction."""
+
+    async def correction_approval_node(
+        state: AgentState,
+    ) -> dict[str, Any]:
+        correction = state.get("correction_proposal")
+
+        if not isinstance(correction, dict):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "No valid correction proposal is available."
+                ),
+            }
+
+        preview = correction.get("preview")
+
+        if not isinstance(preview, dict):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "No valid correction preview is available."
+                ),
+            }
+
+        decision = interrupt({
+            "type": "correction_approval",
+            "message": (
+                "Review the AI-generated correction before applying it."
+            ),
+            "diagnosis": correction.get("diagnosis"),
+            "confidence": correction.get("confidence"),
+            "files": preview.get("files", []),
+            "total_files": preview.get("total_files", 0),
+            "tests_to_run": correction.get("tests_to_run", []),
+        })
+
+        if not isinstance(decision, dict):
+            return {
+                "correction_status": "rejected",
+                "correction_feedback": (
+                    "Invalid correction approval response."
+                ),
+            }
+
+        approved = decision.get("approved")
+
+        if not isinstance(approved, bool):
+            return {
+                "correction_status": "rejected",
+                "correction_feedback": (
+                    "Correction approval must be a boolean value."
+                ),
+            }
+
+        controller_data = state.get("correction_controller_state")
+
+        if not isinstance(controller_data, dict):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "Correction controller state is unavailable."
+                ),
+            }
+
+        try:
+            controller_state = SelfCorrectionState.model_validate(
+                controller_data
+            )
+            controller = SelfCorrectionController(controller_state)
+
+            controller.decide_approval(
+                "approved" if approved else "rejected"
+            )
+
+            return {
+                "correction_status": controller.state.status,
+                "correction_feedback": str(
+                    decision.get("feedback", "")
+                ),
+                "correction_iteration": controller.state.iteration,
+                "correction_history": [
+                    attempt.model_dump(mode="json")
+                    for attempt in controller.state.history
+                ],
+                "correction_controller_state": (
+                    controller.state.model_dump(mode="json")
+                ),
+            }
+
+        except (ValueError, TypeError):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "The correction approval could not be recorded."
+                ),
+            }
+
+    return correction_approval_node
 
 def create_execution_approval_node():
     """Pause execution until a human approves the exact Docker command."""
@@ -311,6 +416,66 @@ def route_after_test_execution(state: AgentState) -> str:
     return END
 
 
+def route_after_test_analysis(state: AgentState) -> str:
+    """Route only eligible failures into the bounded correction workflow."""
+
+    failure_context = state.get("failure_context")
+    failure_analysis = state.get("failure_analysis")
+
+    if (
+        state.get("status") != "failed"
+        or not isinstance(failure_context, dict)
+        or not isinstance(failure_analysis, dict)
+        or failure_analysis.get("status") != "analyzed"
+    ):
+        return END
+
+    controller_data = state.get("correction_controller_state")
+
+    # Allow the first correction attempt when no controller exists yet.
+    if not isinstance(controller_data, dict):
+        if (
+            state.get("correction_iteration", 0) == 0
+            and not state.get("correction_history")
+        ):
+            return "correction_generation"
+
+        return END
+
+    iteration = controller_data.get("iteration")
+    max_iterations = controller_data.get("max_iterations")
+
+    if (
+        controller_data.get("status") == "retry_ready"
+        and state.get("correction_status") == "retry_ready"
+        and isinstance(iteration, int)
+        and isinstance(max_iterations, int)
+        and iteration < max_iterations
+    ):
+        return "correction_generation"
+
+    return END
+
+def route_after_correction_generation(state: AgentState) -> str:
+    """Require a valid correction proposal before human approval."""
+
+    if (
+        state.get("correction_status") == "awaiting_approval"
+        and isinstance(state.get("correction_proposal"), dict)
+    ):
+        return "correction_approval"
+
+    return END
+
+
+def route_after_correction_approval(state: AgentState) -> str:
+    """Allow application only after explicit human approval."""
+
+    if state.get("correction_status") == "approved":
+        return "apply_correction"
+
+    return END
+
 def create_agent_graph(
     gateway: ModelGateway,
     checkpointer: Any | None = None,
@@ -368,6 +533,18 @@ def create_agent_graph(
     builder.add_node("test_approval", create_test_approval_node())
     builder.add_node("test_execution", nodes["test_execution"])
     builder.add_node("test_analysis", nodes["test_analysis"])
+    builder.add_node(
+        "correction_generation",
+        nodes["correction_generation"],
+    )
+    builder.add_node(
+        "correction_approval",
+        create_correction_approval_node(),
+    )
+    builder.add_node(
+        "apply_correction",
+        nodes["apply_correction"],
+    )
 
     builder.add_edge(START, "planning")
 
@@ -482,7 +659,42 @@ def create_agent_graph(
         },
     )
 
-    builder.add_edge("test_analysis", END)
+    builder.add_conditional_edges(
+        "test_analysis",
+        route_after_test_analysis,
+        {
+            "correction_generation": "correction_generation",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "correction_generation",
+        route_after_correction_generation,
+        {
+            "correction_approval": "correction_approval",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "correction_approval",
+        route_after_correction_approval,
+        {
+            "apply_correction": "apply_correction",
+            END: END,
+        },
+    )
+
+    builder.add_conditional_edges(
+        "apply_correction",
+        route_after_apply_edit,
+        {
+            "test_discovery": "test_discovery",
+            "execution_preparation": "execution_preparation",
+            END: END,
+        },
+    )
 
     if checkpointer is None:
         checkpointer = InMemorySaver()
