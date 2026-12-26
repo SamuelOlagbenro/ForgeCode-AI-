@@ -1,13 +1,22 @@
-﻿from pathlib import Path
+from pathlib import Path
 from typing import Any
 
 from forgecode.agent.code_generator import (
     CodeEditGenerator,
     CodeGenerationError,
 )
+from forgecode.agent.correction_generator import (
+    CorrectionGenerationError,
+    CorrectionGenerator,
+)
+from forgecode.agent.failure_context import FailureContext, FailureContextBuilder
 from forgecode.agent.multi_file_generator import MultiFileCodeGenerator
 from forgecode.agent.planner import PlanningError, TaskPlanner
 from forgecode.agent.schemas import TaskPlan
+from forgecode.agent.self_correction import (
+    SelfCorrectionController,
+    SelfCorrectionState,
+)
 from forgecode.agent.state import AgentState
 from forgecode.core.exceptions import (
     ApprovalRequiredError,
@@ -87,6 +96,45 @@ def create_agent_nodes(
     )
 
     failure_analyzer = FailureAnalyzer()
+    failure_context_builder = (
+        FailureContextBuilder(repository_source_reader)
+        if repository_source_reader is not None
+        else None
+    )
+
+    correction_generator = (
+        CorrectionGenerator(gateway, workspace_root)
+        if workspace_root is not None
+        else None
+    )
+    def restore_correction_controller(
+        state: AgentState,
+    ) -> SelfCorrectionController:
+        """Restore the serializable correction controller from graph state."""
+
+        controller_data = state.get("correction_controller_state")
+
+        if isinstance(controller_data, dict):
+            controller_state = SelfCorrectionState.model_validate(
+                controller_data
+            )
+        else:
+            controller_state = SelfCorrectionState(
+                task=state["task"],
+                max_iterations=state.get(
+                    "max_correction_iterations",
+                    3,
+                ),
+            )
+
+        return SelfCorrectionController(controller_state)
+
+    def serialize_correction_controller(
+        controller: SelfCorrectionController,
+    ) -> dict[str, Any]:
+        """Serialize controller state for LangGraph persistence."""
+
+        return controller.state.model_dump(mode="json")
 
     async def planning_node(state: AgentState) -> dict[str, Any]:
         """Generate an implementation plan using repository context."""
@@ -549,6 +597,82 @@ def create_agent_nodes(
 
             diagnostics = ParsedTestResult.model_validate(diagnostics_data)
             analysis = failure_analyzer.analyze(diagnostics)
+            correction_controller = None
+            controller_update: dict[str, Any] = {}
+            attempt_history = state.get("correction_history", [])
+
+            if state.get("correction_status") == "testing":
+                controller_data = state.get("correction_controller_state")
+
+                if not isinstance(controller_data, dict):
+                    raise ValueError(
+                        "Correction controller state is unavailable."
+                    )
+
+                correction_controller = restore_correction_controller(state)
+
+                if correction_controller.state.status != "testing":
+                    raise ValueError(
+                        "Controller is not in the testing state."
+                    )
+
+                verified_status = diagnostics.status
+
+                if (
+                    verified_status == "succeeded"
+                    and result_data.get("status") != "succeeded"
+                ):
+                    verified_status = "unknown"
+
+                correction_controller.record_test_result({
+                    "status": verified_status,
+                    "summary": diagnostics.summary,
+                    "total": diagnostics.total,
+                    "passed": diagnostics.passed,
+                    "failed": diagnostics.failed,
+                    "errors": diagnostics.errors,
+                    "skipped": diagnostics.skipped,
+                    "failure_ids": [
+                        failure.node_id
+                        for failure in diagnostics.failures
+                    ],
+                    "collection_errors": diagnostics.collection_errors,
+                })
+
+                attempt_history = [
+                    attempt.model_dump(mode="json")
+                    for attempt in correction_controller.state.history
+                ]
+
+                controller_update = {
+                    "correction_status": correction_controller.state.status,
+                    "correction_iteration": correction_controller.state.iteration,
+                    "max_correction_iterations": (
+                        correction_controller.state.max_iterations
+                    ),
+                    "correction_history": attempt_history,
+                    "correction_controller_state": (
+                        serialize_correction_controller(correction_controller)
+                    ),
+                    "correction_feedback": (
+                        correction_controller.state.final_summary or ""
+                    ),
+                }
+
+            failure_context = None
+
+            if (
+                analysis.status == "analyzed"
+                and failure_context_builder is not None
+            ):
+                history = attempt_history
+
+                failure_context = failure_context_builder.build(
+                    analysis.model_dump(),
+                    previous_attempts=(
+                        history if isinstance(history, list) else []
+                    ),
+                )
 
             successful = (
                 result_data.get("status") == "succeeded"
@@ -556,12 +680,23 @@ def create_agent_nodes(
                 and analysis.status == "no_failures"
             )
 
+            if correction_controller is not None:
+                successful = (
+                    correction_controller.state.status == "completed"
+                )
+
             return {
                 "failure_analysis": analysis.model_dump(),
+                "failure_context": (
+                    failure_context.model_dump()
+                    if failure_context is not None
+                    else None
+                ),
                 "status": "completed" if successful else "failed",
                 "error": None if successful else (
                     analysis.summary or "Test execution requires investigation."
                 ),
+                **controller_update,
             }
 
         except (ValueError, TypeError):
@@ -570,6 +705,201 @@ def create_agent_nodes(
                 "error": "Test diagnostics could not be analyzed.",
             }
 
+    async def correction_generation_node(
+        state: AgentState,
+    ) -> dict[str, Any]:
+        """Generate a validated correction proposal without applying it."""
+
+        if correction_generator is None:
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "Workspace configuration is unavailable."
+                ),
+            }
+
+        failure_context_data = state.get("failure_context")
+
+        if not isinstance(failure_context_data, dict):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "No valid failure context is available."
+                ),
+            }
+
+        try:
+            controller = restore_correction_controller(state)
+
+            if controller.state.status in {"ready", "retry_ready"}:
+                controller.start_attempt()
+            elif controller.state.status != "analyzing":
+                raise ValueError(
+                    "Controller is not ready to generate a correction."
+                )
+
+            analysis_data = state.get("failure_analysis")
+
+            if not isinstance(analysis_data, dict):
+                raise ValueError("Structured failure analysis is unavailable.")
+
+            controller.record_failure_analysis(analysis_data)
+
+            failure_context = FailureContext.model_validate(
+                failure_context_data
+            )
+
+            result = await correction_generator.generate(
+                failure_context
+            )
+
+            preview = correction_generator.editor.preview(
+                result.proposal
+            )
+
+            proposal_data = {
+                "diagnosis": result.diagnosis,
+                "confidence": result.confidence,
+                "proposal": result.proposal.model_dump(mode="json"),
+                "tests_to_run": result.tests_to_run,
+                "preview": preview.model_dump(mode="json"),
+            }
+
+            controller.submit_proposal(proposal_data)
+
+            controller_state = serialize_correction_controller(controller)
+
+            return {
+                "correction_proposal": proposal_data,
+                "correction_status": "awaiting_approval",
+                "correction_iteration": controller.state.iteration,
+                "max_correction_iterations": controller.state.max_iterations,
+                "correction_history": [
+                    attempt.model_dump(mode="json")
+                    for attempt in controller.state.history
+                ],
+                "correction_controller_state": controller_state,
+                "correction_feedback": "",
+            }
+
+        except (
+            CorrectionGenerationError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            return {
+                "correction_status": "failed",
+                "correction_feedback": str(exc),
+            }
+
+        except Exception:
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "ForgeAgent could not generate a correction proposal."
+                ),
+            }
+    async def apply_correction_node(
+        state: AgentState,
+    ) -> dict[str, Any]:
+        """Apply a correction only after explicit human approval."""
+
+        if state.get("correction_status") != "approved":
+            return {
+                "correction_status": "rejected",
+                "correction_feedback": (
+                    "Correction application requires explicit approval."
+                ),
+                "status": "failed",
+            }
+
+        if correction_generator is None:
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "Workspace configuration is unavailable."
+                ),
+                "status": "failed",
+            }
+
+        correction_data = state.get("correction_proposal")
+
+        if not isinstance(correction_data, dict):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "No correction proposal is available."
+                ),
+                "status": "failed",
+            }
+
+        proposal_data = correction_data.get("proposal")
+
+        if not isinstance(proposal_data, dict):
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "The correction proposal is invalid."
+                ),
+                "status": "failed",
+            }
+
+        try:
+            controller = restore_correction_controller(state)
+
+            if controller.state.status != "approved":
+                raise ValueError(
+                    "Controller has not recorded correction approval."
+                )
+
+            controller.start_testing()
+
+            proposal = MultiFileEditProposal.model_validate(
+                proposal_data
+            )
+
+            result = correction_generator.editor.apply(
+                proposal,
+                approved=True,
+            )
+
+            controller_state = serialize_correction_controller(controller)
+
+            return {
+                "correction_status": "testing",
+                "correction_feedback": (
+                    "Approved correction applied successfully."
+                ),
+                "correction_result": result.model_dump(mode="json"),
+                "correction_controller_state": controller_state,
+                "correction_history": [
+                    attempt.model_dump(mode="json")
+                    for attempt in controller.state.history
+                ],
+                "status": "discovering_tests",
+                "error": None,
+            }
+
+        except (
+            ApprovalRequiredError,
+            WorkspaceError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            return {
+                "correction_status": "failed",
+                "correction_feedback": str(exc),
+                "status": "failed",
+            }
+
+        except Exception:
+            return {
+                "correction_status": "failed",
+                "correction_feedback": (
+                    "ForgeAgent could not apply the approved correction."
+                ),
+                "status": "failed",
+            }
     return {
         "planning": planning_node,
         "validation": validation_node,
@@ -581,4 +911,6 @@ def create_agent_nodes(
         "test_preparation": test_preparation_node,
         "test_execution": test_execution_node,
         "test_analysis": test_analysis_node,
+        "correction_generation": correction_generation_node,
+        "apply_correction": apply_correction_node,
     }

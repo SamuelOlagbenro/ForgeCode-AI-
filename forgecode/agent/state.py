@@ -1,4 +1,17 @@
-﻿from typing import Any, Literal, NotRequired, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
+
+CorrectionStatus = Literal[
+    "ready",
+    "analyzing",
+    "awaiting_approval",
+    "approved",
+    "rejected",
+    "testing",
+    "retry_ready",
+    "completed",
+    "exhausted",
+    "failed",
+]
 
 
 class AgentState(TypedDict):
@@ -25,6 +38,17 @@ class AgentState(TypedDict):
     prepared_test_run: NotRequired[dict[str, Any] | None]
     test_result: NotRequired[dict[str, Any] | None]
     failure_analysis: NotRequired[dict[str, Any] | None]
+
+    # Bounded self-correction workflow.
+    correction_iteration: NotRequired[int]
+    max_correction_iterations: NotRequired[int]
+    correction_status: NotRequired[CorrectionStatus]
+    failure_context: NotRequired[dict[str, Any] | None]
+    correction_proposal: NotRequired[dict[str, Any] | None]
+    correction_result: NotRequired[dict[str, Any] | None]
+    correction_history: NotRequired[list[dict[str, Any]]]
+    correction_feedback: NotRequired[str]
+    correction_controller_state: NotRequired[dict[str, Any]]
 
     status: Literal[
         "pending",
